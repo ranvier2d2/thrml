@@ -25,13 +25,11 @@ References:
     - Gibbs Sampling: https://en.wikipedia.org/wiki/Gibbs_sampling
 """
 
-import sys
-import json
 import argparse
 import time
 from pathlib import Path
-from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional
+from dataclasses import dataclass
+from typing import List, Tuple, Optional
 from collections import defaultdict
 import numpy as np
 
@@ -253,7 +251,7 @@ def gibbs_sample_jax(biases: np.ndarray, edges: List[Tuple[int, int]],
     into efficient GPU/CPU kernels.
     """
     if explain:
-        print(f"[THINK] Running JAX-accelerated Gibbs sampling...")
+        print("[THINK] Running JAX-accelerated Gibbs sampling...")
 
     num_spins = len(biases)
 
@@ -327,13 +325,13 @@ def decode_solution(best_state: np.ndarray, pairs: List[CandidatePair],
     If no spins are active, fall back to the highest-area pair.
     """
     if explain:
-        print(f"[THINK] Decoding solution from spin state...")
+        print("[THINK] Decoding solution from spin state...")
 
     active_indices = np.where(best_state > 0.5)[0]
 
     if len(active_indices) == 0:
         if explain:
-            print(f"[OBSERVE] No active spins, using fallback (top pair)")
+            print("[OBSERVE] No active spins, using fallback (top pair)")
         return pairs[0].area, pairs[0]
 
     best_area = 0.0
@@ -411,13 +409,13 @@ def print_result(result: SamplingResult, known_answer: Optional[float] = None):
         p1, p2 = result.best_pair.p1, result.best_pair.p2
         width = abs(p2.x - p1.x)
         height = abs(p2.y - p1.y)
-        print(f"\nDetails:")
+        print("\nDetails:")
         print(f"  Width:   {width:,}")
         print(f"  Height:  {height:,}")
         print(f"  Corner 1: ({p1.x}, {p1.y})")
         print(f"  Corner 2: ({p2.x}, {p2.y})")
 
-    print(f"\nSampling Statistics:")
+    print("\nSampling Statistics:")
     print(f"  Samples: {result.sample_count:,}")
     print(f"  Elapsed: {result.elapsed_time:.2f}s")
 
