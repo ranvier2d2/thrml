@@ -905,6 +905,284 @@ def visualize_tunneling_concept(
 
 
 # %% [markdown]
+# ## Part 2: Polygon Constraint (Red + Green Tiles Only)
+#
+# Part 2 adds a constraint: rectangles can only include red OR green tiles.
+# Green tiles are:
+# 1. Straight lines connecting consecutive red tiles (edges of polygon)
+# 2. All tiles INSIDE the polygon (flood-fill interior)
+#
+# We use coordinate compression and scanline fill to efficiently determine
+# which rectangles are valid (contain only red/green tiles).
+
+
+# %%
+def build_polygon_edges(points: List[Point]) -> List[Tuple[Point, Point]]:
+    """
+    Build polygon edges from consecutive red tiles.
+    The list wraps around (last connects to first).
+    """
+    edges = []
+    n = len(points)
+    for i in range(n):
+        p1 = points[i]
+        p2 = points[(i + 1) % n]
+        edges.append((p1, p2))
+    return edges
+
+
+def compress_coordinates(points: List[Point]) -> Tuple[List[int], List[int], dict, dict]:
+    """
+    Compress coordinates to create a smaller grid.
+    Returns sorted unique x's, y's, and mappings from coordinate to index.
+    """
+    xs = sorted(set(p.x for p in points))
+    ys = sorted(set(p.y for p in points))
+    x_to_idx = {x: i for i, x in enumerate(xs)}
+    y_to_idx = {y: i for i, y in enumerate(ys)}
+    return xs, ys, x_to_idx, y_to_idx
+
+
+def scanline_fill_polygon(points: List[Point], xs: List[int], ys: List[int]) -> np.ndarray:
+    """
+    Use scanline algorithm to determine which macro-cells are inside the polygon.
+
+    For each row of macro-cells, we:
+    1. Pick a y_mid in the open interval (ys[j], ys[j+1])
+    2. Find intersections with vertical edges
+    3. Use even-odd rule to determine inside/outside
+
+    Returns a 2D array where inside[j][i] = 1 if macro-cell (i,j) is inside.
+    """
+    n_cols = len(xs) - 1  # Number of macro-cell columns
+    n_rows = len(ys) - 1  # Number of macro-cell rows
+
+    if n_cols <= 0 or n_rows <= 0:
+        return np.zeros((max(1, n_rows), max(1, n_cols)), dtype=np.int32)
+
+    inside = np.zeros((n_rows, n_cols), dtype=np.int32)
+
+    # Build polygon edges
+    edges = build_polygon_edges(points)
+
+    # For each row of macro-cells
+    for j in range(n_rows):
+        y_mid = (ys[j] + ys[j + 1]) / 2.0
+
+        # Find intersections with vertical edges
+        intersections = []
+        for p1, p2 in edges:
+            # Only consider vertical edges (same x)
+            if p1.x == p2.x:
+                y_min, y_max = min(p1.y, p2.y), max(p1.y, p2.y)
+                # Check if y_mid is strictly between the edge endpoints
+                if y_min < y_mid < y_max:
+                    intersections.append(p1.x)
+
+        # Sort intersections
+        intersections.sort()
+
+        # Use even-odd rule: inside between pairs of intersections
+        for k in range(0, len(intersections) - 1, 2):
+            x_left = intersections[k]
+            x_right = intersections[k + 1]
+
+            # Mark all macro-cells in this x range as inside
+            for i in range(n_cols):
+                cell_x_left = xs[i]
+                cell_x_right = xs[i + 1]
+                # Cell is inside if it's fully between the intersection pair
+                if cell_x_left >= x_left and cell_x_right <= x_right:
+                    inside[j, i] = 1
+
+    return inside
+
+
+def build_prefix_sum(inside: np.ndarray) -> np.ndarray:
+    """
+    Build 2D prefix sum for O(1) rectangle queries.
+    prefix[j][i] = sum of inside[0:j, 0:i]
+    """
+    n_rows, n_cols = inside.shape
+    prefix = np.zeros((n_rows + 1, n_cols + 1), dtype=np.int64)
+
+    for j in range(n_rows):
+        for i in range(n_cols):
+            prefix[j + 1, i + 1] = inside[j, i] + prefix[j, i + 1] + prefix[j + 1, i] - prefix[j, i]
+
+    return prefix
+
+
+def query_rectangle_inside(prefix: np.ndarray, i1: int, j1: int, i2: int, j2: int) -> int:
+    """
+    Query the sum of inside values in the rectangle [i1, i2) x [j1, j2).
+    Returns the count of inside cells.
+    """
+    return int(prefix[j2, i2] - prefix[j1, i2] - prefix[j2, i1] + prefix[j1, i1])
+
+
+def point_in_polygon_raycast(x: int, y: int, points: List[Point]) -> bool:
+    """
+    Check if a point (x, y) is inside the polygon using ray casting.
+    Returns True if the point is inside or on the boundary.
+    """
+    n = len(points)
+    inside = False
+
+    # Ray casting algorithm
+    j = n - 1
+    for i in range(n):
+        xi, yi = points[i].x, points[i].y
+        xj, yj = points[j].x, points[j].y
+
+        # Check if point is on the edge
+        if xi == xj:  # Vertical edge
+            if x == xi and min(yi, yj) <= y <= max(yi, yj):
+                return True  # On boundary
+        else:  # Horizontal edge
+            if y == yi and min(xi, xj) <= x <= max(xi, xj):
+                return True  # On boundary
+
+        # Ray casting
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
+            inside = not inside
+
+        j = i
+
+    return inside
+
+
+def is_rectangle_valid(
+    p1: Point,
+    p2: Point,
+    xs: List[int],
+    ys: List[int],
+    x_to_idx: dict,
+    y_to_idx: dict,
+    prefix: np.ndarray,
+    inside: np.ndarray,
+    points: List[Point],
+) -> bool:
+    """
+    Check if a rectangle between two red tiles contains only inside cells.
+
+    The rectangle is valid if ALL macro-cells it covers are inside the polygon.
+    For thin rectangles (1-tile wide), we check each tile individually.
+    """
+    # Get compressed indices
+    ix1, ix2 = x_to_idx[p1.x], x_to_idx[p2.x]
+    iy1, iy2 = y_to_idx[p1.y], y_to_idx[p2.y]
+
+    # Ensure ix1 <= ix2 and iy1 <= iy2
+    if ix1 > ix2:
+        ix1, ix2 = ix2, ix1
+    if iy1 > iy2:
+        iy1, iy2 = iy2, iy1
+
+    # Same point - trivially valid
+    if ix1 == ix2 and iy1 == iy2:
+        return True
+
+    # Thin rectangle (vertical line): check each tile along the line
+    if ix1 == ix2:
+        x = xs[ix1]
+        y_min, y_max = min(p1.y, p2.y), max(p1.y, p2.y)
+        # Check a sample of points along the line
+        # For efficiency, check at compressed y coordinates
+        for iy in range(iy1, iy2 + 1):
+            y_check = ys[iy] if iy < len(ys) else y_max
+            if y_min <= y_check <= y_max:
+                if not point_in_polygon_raycast(x, y_check, points):
+                    return False
+        return True
+
+    # Thin rectangle (horizontal line): check each tile along the line
+    if iy1 == iy2:
+        y = ys[iy1]
+        x_min, x_max = min(p1.x, p2.x), max(p1.x, p2.x)
+        # Check at compressed x coordinates
+        for ix in range(ix1, ix2 + 1):
+            x_check = xs[ix] if ix < len(xs) else x_max
+            if x_min <= x_check <= x_max:
+                if not point_in_polygon_raycast(x_check, y, points):
+                    return False
+        return True
+
+    # Fat rectangle: use prefix sum for O(1) check
+    n_rows, n_cols = inside.shape
+
+    # Count total cells in the rectangle
+    total_cells = (ix2 - ix1) * (iy2 - iy1)
+
+    # Count inside cells
+    inside_cells = query_rectangle_inside(prefix, ix1, iy1, ix2, iy2)
+
+    # Rectangle is valid if all cells are inside
+    return inside_cells == total_cells
+
+
+def brute_force_part2(points: List[Point], verbose: bool = True) -> Tuple[float, Optional[CandidatePair]]:
+    """
+    Brute force solver for Part 2 with polygon constraint.
+
+    Uses coordinate compression and scanline fill for efficient validity checking.
+    """
+    start_time = time.time()
+
+    n = len(points)
+    if n < 2:
+        return 0.0, None
+
+    # Compress coordinates
+    xs, ys, x_to_idx, y_to_idx = compress_coordinates(points)
+
+    if verbose:
+        print(f"Coordinate compression: {len(xs)} unique x, {len(ys)} unique y")
+        print(f"Macro-cell grid: {len(xs)-1} x {len(ys)-1}")
+
+    # Build inside mask using scanline fill
+    inside = scanline_fill_polygon(points, xs, ys)
+
+    if verbose:
+        inside_count = inside.sum()
+        total_cells = inside.size
+        print(f"Inside cells: {inside_count} / {total_cells} ({100*inside_count/max(1,total_cells):.1f}%)")
+
+    # Build prefix sum for O(1) queries
+    prefix = build_prefix_sum(inside)
+
+    # Find best valid rectangle
+    best_area = 0.0
+    best_pair = None
+    valid_count = 0
+    total_pairs = n * (n - 1) // 2
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            p1, p2 = points[i], points[j]
+
+            # Check if rectangle is valid (all cells inside polygon)
+            if is_rectangle_valid(p1, p2, xs, ys, x_to_idx, y_to_idx, prefix, inside, points):
+                valid_count += 1
+                area = compute_area(p1, p2)
+                if area > best_area:
+                    best_area = area
+                    best_pair = CandidatePair(p1, p2, area, 0)
+
+    elapsed = time.time() - start_time
+
+    if verbose:
+        print(f"\nValid rectangles: {valid_count} / {total_pairs}")
+        print(f"Best area: {best_area:,.0f}")
+        if best_pair:
+            print(f"  Corner 1: ({best_pair.p1.x}, {best_pair.p1.y})")
+            print(f"  Corner 2: ({best_pair.p2.x}, {best_pair.p2.y})")
+        print(f"Time: {elapsed:.3f}s")
+
+    return best_area, best_pair
+
+
+# %% [markdown]
 # ## Main Execution
 
 
@@ -936,10 +1214,20 @@ def main():
     bf_time = time.time() - start
 
     # =========================================================================
-    # Part 2: Build Ising Model
+    # AoC Part 2: Polygon Constraint (Red + Green Tiles Only)
     # =========================================================================
     print("\n" + "=" * 70)
-    print("PART 2: Ising Model Construction")
+    print("AOC PART 2: Polygon Constraint (Red + Green Tiles Only)")
+    print("=" * 70)
+
+    print("\nSolving Part 2 with coordinate compression and scanline fill...")
+    part2_area, part2_pair = brute_force_part2(points, verbose=True)
+
+    # =========================================================================
+    # Ising Model Construction (for TSU demonstration)
+    # =========================================================================
+    print("\n" + "=" * 70)
+    print("ISING MODEL: Construction for TSU Demonstration")
     print("=" * 70)
 
     max_pairs = 500  # Limit for tractable Ising model
@@ -1094,10 +1382,15 @@ def main():
     print("SUMMARY")
     print("=" * 70)
 
-    print("\nBrute Force (Ground Truth):")
+    print("\n--- AoC Part 1 (Any Rectangle) ---")
     print(f"  Area: {bf_area:,.0f}")
     if bf_pair:
         print(f"  Corners: ({bf_pair.p1.x}, {bf_pair.p1.y}) - ({bf_pair.p2.x}, {bf_pair.p2.y})")
+
+    print("\n--- AoC Part 2 (Red + Green Tiles Only) ---")
+    print(f"  Area: {part2_area:,.0f}")
+    if part2_pair:
+        print(f"  Corners: ({part2_pair.p1.x}, {part2_pair.p1.y}) - ({part2_pair.p2.x}, {part2_pair.p2.y})")
 
     print("\nMethod Comparison:")
     print(f"{'Method':<20} {'Area':>15} {'Time':>10}")
