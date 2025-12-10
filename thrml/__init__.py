@@ -29,5 +29,22 @@ from .observers import StateObserver as StateObserver
 from .pgm import AbstractNode as AbstractNode
 from .pgm import CategoricalNode as CategoricalNode
 from .pgm import SpinNode as SpinNode
+from .physics_view import AnisotropyResult as AnisotropyResult
+from .physics_view import AnisotropyThresholds as AnisotropyThresholds
+from .physics_view import AnisotropyZone as AnisotropyZone
+from .physics_view import calculate_anisotropy_index as calculate_anisotropy_index
+from .physics_view import calculate_free_energy as calculate_free_energy
+from .physics_view import calculate_partition_function as calculate_partition_function
+from .physics_view import create_anisotropy_indicator_data as create_anisotropy_indicator_data
+from .physics_view import create_energy_bar_chart_data as create_energy_bar_chart_data
+from .physics_view import create_probability_energy_table_data as create_probability_energy_table_data
+from .physics_view import energy_to_probability as energy_to_probability
+from .physics_view import posteriors_to_energy_landscape as posteriors_to_energy_landscape
+from .physics_view import probability_to_energy as probability_to_energy
+from .physics_view import TemperatureSliderState as TemperatureSliderState
+from .physics_view import ThermodynamicControlsState as ThermodynamicControlsState
+from .physics_view import ThresholdSlidersState as ThresholdSlidersState
+from .physics_view import ViewMode as ViewMode
+from .physics_view import ViewToggleState as ViewToggleState
 
 __version__ = importlib.metadata.version("thrml")
