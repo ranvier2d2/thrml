@@ -123,7 +123,121 @@ print(f"X range: [{min(xs)}, {max(xs)}]")
 print(f"Y range: [{min(ys)}, {max(ys)}]")
 
 # %% [markdown]
-# ## Part 1: Brute Force O(N^2) Baseline
+# ## Part 1a: Compute Green Tiles (for Part 2)
+#
+# In Part 2, rectangles can only contain red or green tiles.
+# Green tiles are:
+# 1. Tiles on the path between consecutive red tiles (straight lines)
+# 2. All tiles inside the loop formed by these paths
+
+# %%
+def build_boundary_segments(points: list[Point]) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """
+    Build the boundary segments (edges) of the polygon formed by red tiles.
+    Each segment is a tuple of two points ((x1, y1), (x2, y2)).
+    """
+    segments = []
+    for i in range(len(points)):
+        p1 = points[i]
+        p2 = points[(i + 1) % len(points)]
+        segments.append(((p1.x, p1.y), (p2.x, p2.y)))
+    return segments
+
+
+def point_on_segment(px: int, py: int, seg: tuple) -> bool:
+    """Check if point (px, py) lies on the segment."""
+    (x1, y1), (x2, y2) = seg
+    if x1 == x2:  # Vertical segment
+        return px == x1 and min(y1, y2) <= py <= max(y1, y2)
+    elif y1 == y2:  # Horizontal segment
+        return py == y1 and min(x1, x2) <= px <= max(x1, x2)
+    return False
+
+
+def point_inside_polygon_ray_cast(px: int, py: int, segments: list) -> bool:
+    """
+    Check if point (px, py) is inside the polygon using ray casting.
+    Cast a ray to the right and count intersections with polygon edges.
+    """
+    intersections = 0
+    
+    for seg in segments:
+        (x1, y1), (x2, y2) = seg
+        
+        # Skip horizontal segments (they don't contribute to ray casting)
+        if y1 == y2:
+            continue
+        
+        # Ensure y1 < y2 for consistent handling
+        if y1 > y2:
+            x1, y1, x2, y2 = x2, y2, x1, y1
+        
+        # Check if ray at py intersects this segment
+        # Ray goes from (px, py) to the right (positive x direction)
+        if y1 <= py < y2:  # Note: y2 is exclusive to avoid double counting vertices
+            # Compute x-coordinate of intersection
+            # For vertical segment: x_intersect = x1
+            if x1 == x2:
+                x_intersect = x1
+            else:
+                # Linear interpolation (shouldn't happen for axis-aligned segments)
+                t = (py - y1) / (y2 - y1)
+                x_intersect = x1 + t * (x2 - x1)
+            
+            if x_intersect > px:
+                intersections += 1
+    
+    return intersections % 2 == 1
+
+
+def is_point_valid(px: int, py: int, red_tiles: set, segments: list) -> bool:
+    """
+    Check if a point is valid (red or green).
+    A point is valid if it's:
+    1. A red tile
+    2. On the boundary (path between consecutive red tiles)
+    3. Inside the polygon formed by the boundary
+    """
+    # Check if it's a red tile
+    if (px, py) in red_tiles:
+        return True
+    
+    # Check if it's on any boundary segment
+    for seg in segments:
+        if point_on_segment(px, py, seg):
+            return True
+    
+    # Check if it's inside the polygon
+    return point_inside_polygon_ray_cast(px, py, segments)
+
+
+def rectangle_all_valid(p1: Point, p2: Point, red_tiles: set, segments: list) -> bool:
+    """
+    Check if all tiles in the rectangle are valid (red or green).
+    Uses the polygon test for each tile in the rectangle.
+    """
+    x_min, x_max = min(p1.x, p2.x), max(p1.x, p2.x)
+    y_min, y_max = min(p1.y, p2.y), max(p1.y, p2.y)
+    
+    for x in range(x_min, x_max + 1):
+        for y in range(y_min, y_max + 1):
+            if not is_point_valid(x, y, red_tiles, segments):
+                return False
+    return True
+
+
+# Build boundary segments for efficient polygon testing
+boundary_segments = build_boundary_segments(points)
+red_tiles = {(p.x, p.y) for p in points}
+
+# For Part 1, we don't need green tiles - just use all pairs
+# For Part 2, we'll use the polygon test
+print(f"Red tiles: {len(red_tiles)}")
+print(f"Boundary segments: {len(boundary_segments)}")
+print("(Green tiles computed on-demand using polygon test)")
+
+# %% [markdown]
+# ## Part 1b: Brute Force O(N^2) Baseline (Part 1)
 #
 # The brute force approach enumerates all pairs of red tiles and calculates
 # the area for each pair. This is O(N^2) where N is the number of red tiles.
@@ -170,8 +284,74 @@ def brute_force_solve(points: list[Point]) -> tuple[int, Optional[CandidatePair]
     return max_area, best_pair, all_pairs
 
 
-# Run brute force
+# Run brute force for Part 1
 bf_max_area, bf_best_pair, all_pairs = brute_force_solve(points)
+
+# %% [markdown]
+# ## Part 1c: Brute Force for Part 2 (Red/Green Constraint)
+#
+# For Part 2, we need to find the largest rectangle where ALL tiles
+# inside the rectangle are either red or green.
+
+# %%
+def brute_force_solve_part2(
+    points: list[Point],
+    red_tiles: set[tuple[int, int]],
+    segments: list[tuple[tuple[int, int], tuple[int, int]]]
+) -> tuple[int, Optional[CandidatePair], list[CandidatePair]]:
+    """
+    Brute force O(N^2) solution for Part 2.
+    
+    Only considers rectangles where ALL tiles are red or green.
+    Uses polygon-based testing to avoid memory issues with large grids.
+    """
+    start_time = time.time()
+    
+    n = len(points)
+    total_pairs = n * (n - 1) // 2
+    print(f"\nPart 2: Checking {total_pairs:,} pairs for red/green constraint...")
+    
+    max_area = 0
+    best_pair = None
+    valid_pairs = []
+    checked = 0
+    valid_count = 0
+    
+    for i, p1 in enumerate(points):
+        for p2 in points[i+1:]:
+            checked += 1
+            
+            # Check if rectangle contains only valid tiles (red or green)
+            if rectangle_all_valid(p1, p2, red_tiles, segments):
+                area = compute_area(p1, p2)
+                pair = CandidatePair(p1, p2, area, len(valid_pairs))
+                valid_pairs.append(pair)
+                valid_count += 1
+                
+                if area > max_area:
+                    max_area = area
+                    best_pair = pair
+    
+    elapsed = time.time() - start_time
+    
+    print("\nPart 2 Brute Force Results:")
+    print(f"  Valid pairs (red/green only): {valid_count:,} / {total_pairs:,}")
+    print(f"  Maximum area: {max_area:,}")
+    if best_pair:
+        print(f"  Corner 1: ({best_pair.p1.x}, {best_pair.p1.y})")
+        print(f"  Corner 2: ({best_pair.p2.x}, {best_pair.p2.y})")
+        width = abs(best_pair.p2.x - best_pair.p1.x) + 1
+        height = abs(best_pair.p2.y - best_pair.p1.y) + 1
+        print(f"  Width: {width:,}, Height: {height:,}")
+    print(f"  Time: {elapsed:.3f}s")
+    
+    return max_area, best_pair, valid_pairs
+
+
+# Run brute force for Part 2
+bf_max_area_p2, bf_best_pair_p2, valid_pairs_p2 = brute_force_solve_part2(
+    points, red_tiles, boundary_segments
+)
 
 # %% [markdown]
 # ## Part 2: Ising Model Mapping
@@ -1091,7 +1271,17 @@ print("\n" + "=" * 70)
 print("TSU/THRML PIPELINE COMPLETE")
 print("=" * 70)
 
-print(f"\nPuzzle Answer (Brute Force): {bf_max_area:,}")
+print("\n" + "-" * 70)
+print("PUZZLE ANSWERS")
+print("-" * 70)
+
+print(f"\nPart 1 Answer (Any rectangle): {bf_max_area:,}")
+if bf_best_pair:
+    print(f"  Corners: ({bf_best_pair.p1.x}, {bf_best_pair.p1.y}) - ({bf_best_pair.p2.x}, {bf_best_pair.p2.y})")
+
+print(f"\nPart 2 Answer (Red/Green only): {bf_max_area_p2:,}")
+if bf_best_pair_p2:
+    print(f"  Corners: ({bf_best_pair_p2.p1.x}, {bf_best_pair_p2.p1.y}) - ({bf_best_pair_p2.p2.x}, {bf_best_pair_p2.p2.y})")
 
 print(f"\nVisualizations saved to {OUTPUT_DIR}:")
 for f in sorted(OUTPUT_DIR.glob("*.png")):
@@ -1126,6 +1316,13 @@ The Movie Theater problem demonstrates key concepts in thermodynamic computing:
    - Tunnel through energy barriers (not over them)
    - Explore multiple configurations simultaneously
    - Find global optima more efficiently
+
+5. PART 2 CONSTRAINT (Red/Green Only)
+   Part 2 adds a geometric constraint where rectangles must only contain
+   tiles that are either red (given) or green (on the path between
+   consecutive red tiles or inside the loop). This significantly reduces
+   the search space and demonstrates how constraints can be encoded
+   in the energy function.
 
 This notebook demonstrates why TSU hardware, which exploits thermodynamic
 fluctuations and potentially quantum effects, could outperform classical
