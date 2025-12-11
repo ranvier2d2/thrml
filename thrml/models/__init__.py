@@ -16,3 +16,11 @@ from .ising import IsingTrainingSpec as IsingTrainingSpec
 from .ising import estimate_kl_grad as estimate_kl_grad
 from .ising import estimate_moments as estimate_moments
 from .ising import hinton_init as hinton_init
+
+from .geodesic import calculate_trajectory_action as calculate_trajectory_action
+from .geodesic import find_optimal_trajectory as find_optimal_trajectory
+from .geodesic import format_trajectory_result as format_trajectory_result
+from .geodesic import sample_trajectory_distribution as sample_trajectory_distribution
+from .geodesic import Trajectory as Trajectory
+from .geodesic import TrajectoryDistribution as TrajectoryDistribution
+from .geodesic import TrajectoryState as TrajectoryState
